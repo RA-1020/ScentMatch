@@ -1,0 +1,70 @@
+# ── macOS ────────────────────────────────────────────────────────────────────
+.DS_Store
+**/.DS_Store
+
+# ── Claude / AI tooling ──────────────────────────────────────────────────────
+.claude/
+**/.claude/
+.claudeignore
+.mcp.json
+CLAUDE.md
+**/CLAUDE.md
+AGENTS.md
+**/AGENTS.md
+
+# ── Playwright MCP session artifacts ─────────────────────────────────────────
+.playwright-mcp/
+
+# ── Obsidian workspace ────────────────────────────────────────────────────────
+.obsidian/
+
+# ── Python / data pipeline ────────────────────────────────────────────────────
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+DataSet/
+Data-Cleaning/output/
+Data-Cleaning/logs/
+# Allow scripts
+!Data-Cleaning/scripts/
+
+# ── CSV / data files ──────────────────────────────────────────────────────────
+*.csv
+*.tsv
+
+# ── Documentation / planning / devlogs / design notes ────────────────────────
+Documentation/
+UI Design and Dev Phases/
+PROJECT_ANALYSIS.md
+design-notes.md
+design-recon.md
+
+# ── Env files (secrets) ───────────────────────────────────────────────────────
+.env
+.env.local
+.env*.local
+**/.env
+**/.env.local
+**/.env*.local
+
+# ── Next.js build output ─────────────────────────────────────────────────────
+scentmatch/.next/
+scentmatch/tsconfig.tsbuildinfo
+
+# ── Supabase CLI temp state ───────────────────────────────────────────────────
+scentmatch/supabase/.temp/
+
+# ── Node modules (and root symlink pointing to scentmatch/node_modules) ──────
+node_modules
+node_modules/
+**/node_modules/
+
+# ── Test / scratch files ─────────────────────────────────────────────────────
+scentmatch/test_format.js
+scentmatch/test_supabase.js
+
+# ── Root-level stray files not part of the app ───────────────────────────────
+middleware.ts
