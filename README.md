@@ -163,6 +163,6 @@ Similarity scoring is computed via weighted stored procedures across note overla
 
 Built with obsession, not budget.
 
-**[hamzasidd159@gmail.com](mailto:hamzasidd159@gmail.com)**
+**[hamzasidd159@gmail.com](mailto:Rohaanahmad1020@gmail.com)**
 
 </div>
