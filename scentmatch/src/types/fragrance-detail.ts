@@ -42,7 +42,7 @@ export type AlgoDupe = {
   final_score: number
   note_sim: number
   accord_sim: number
-  shared_note_names: string[] | null
+  shared_notes: number | null
 }
 
 export type CommunityDupe = {
@@ -51,6 +51,7 @@ export type CommunityDupe = {
   vote_count: number | null
   algo_score: number | null
   match: { id: string; name: string }
+  pending?: boolean
 }
 
 export type FragrancePriceListing = {

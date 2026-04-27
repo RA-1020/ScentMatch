@@ -1,6 +1,6 @@
 import { Search as SearchIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
-import { buildSearchPattern } from '@/lib/api/utils'
+import { buildSearchPattern, escapeIlike } from '@/lib/api/utils'
 import {
   PAGE_SIZE,
   SORT_CONFIG,
@@ -83,23 +83,55 @@ export default async function SearchPage({
 
   if (params.q) {
     const searchPattern = buildSearchPattern(params.q)
+    const tokens = params.q.split(/[\s\-]+/).map(t => t.trim()).filter(Boolean)
 
-    // Match against brands
-    const { data: matchedBrands } = await supabase
+    // Step 1: find brands whose name matches the FULL search pattern.
+    // This handles "Parfums De Marly", "Tom Ford", "Jo Malone", etc.
+    const { data: fullMatchBrands } = await supabase
       .from('brands')
-      .select('id')
+      .select('id, name')
       .ilike('name', searchPattern)
       .limit(50)
 
-    const brandIds = matchedBrands?.map(b => b.id) || []
-    let filterStr = `name.ilike.${searchPattern}`
+    const fullBrandIds = (fullMatchBrands ?? []).map(b => b.id)
+    const orParts: string[] = [`name.ilike.${searchPattern}`]
 
-    if (brandIds.length > 0) {
-      // Postgres OR condition matching fragrance name OR brand ID
-      filterStr = `${filterStr},brand_id.in.(${brandIds.join(',')})`
+    if (fullBrandIds.length > 0) {
+      orParts.push(`brand_id.in.(${fullBrandIds.join(',')})`)
     }
 
-    fragQuery = fragQuery.or(filterStr)
+    // Step 2: for multi-word queries where the full pattern matched NO brand,
+    // try per-token brand matching. This catches "Dior Sauvage" where "Dior"
+    // is the brand and "Sauvage" is in the fragrance name.
+    // Skip tokens shorter than 3 chars ("de", "by", "la") to avoid
+    // flooding the brand query with noise.
+    if (fullBrandIds.length === 0 && tokens.length > 1) {
+      const significantTokens = tokens.filter(t => t.length >= 3)
+      if (significantTokens.length > 0) {
+        const tokenFilters = significantTokens
+          .map(t => `name.ilike.%${escapeIlike(t)}%`)
+          .join(',')
+
+        const { data: tokenMatchBrands } = await supabase
+          .from('brands')
+          .select('id, name')
+          .or(tokenFilters)
+          .limit(20)
+
+        for (const b of tokenMatchBrands ?? []) {
+          const brandLower = b.name.toLowerCase()
+          const remaining = tokens.filter(t => !brandLower.includes(t.toLowerCase()))
+          if (remaining.length === 0) {
+            orParts.push(`brand_id.in.(${b.id})`)
+          } else {
+            const remainingPattern = `%${remaining.map(escapeIlike).join('%')}%`
+            orParts.push(`and(brand_id.eq.${b.id},name.ilike.${remainingPattern})`)
+          }
+        }
+      }
+    }
+
+    fragQuery = fragQuery.or(orParts.join(','))
   }
   if (params.brand) fragQuery = fragQuery.eq('brand_id', params.brand)
   if (params.gender) fragQuery = fragQuery.eq('gender', genderCodeToDb(params.gender))

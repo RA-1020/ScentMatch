@@ -8,24 +8,28 @@ import type {
 
 export type { TrendingDupeRow, BudgetAlternativeRow, PopularFragranceRow, TopAccord }
 
+// algo_score is stored on a 0-100 scale (DECIMAL(5,2)). 70 is the "good match" floor.
+const ALGO_SCORE_FLOOR = 70
+
 export async function getTrendingDupes(limit = 6) {
   const supabase = await createClient()
   const { data, error } = await supabase
     .from('v_top_dupes')
     .select('*')
-    .limit(limit * 3)
+    .gte('algo_score', ALGO_SCORE_FLOOR)
+    .limit(limit * 4)
     .returns<TrendingDupeRow[]>()
 
   if (error || !data) return { data: null as TrendingDupeRow[] | null, error }
 
+  // Dedup on individual fragrance IDs — the same fragrance must not appear
+  // across multiple cards (caught the duplicate Aventus issue).
   const seen = new Set<string>()
   const deduped: TrendingDupeRow[] = []
   for (const row of data) {
-    const a = row.original_id < row.dupe_id ? row.original_id : row.dupe_id
-    const b = row.original_id < row.dupe_id ? row.dupe_id : row.original_id
-    const key = `${a}:${b}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (seen.has(row.original_id) || seen.has(row.dupe_id)) continue
+    seen.add(row.original_id)
+    seen.add(row.dupe_id)
     deduped.push(row)
     if (deduped.length >= limit) break
   }
@@ -35,11 +39,27 @@ export async function getTrendingDupes(limit = 6) {
 
 export async function getBudgetAlternatives(limit = 6) {
   const supabase = await createClient()
-  return supabase
+  const { data, error } = await supabase
     .from('v_budget_alternatives')
     .select('*')
-    .limit(limit)
+    .eq('status', 'approved')
+    .gte('algo_score', ALGO_SCORE_FLOOR)
+    .limit(limit * 4)
     .returns<BudgetAlternativeRow[]>()
+
+  if (error || !data) return { data: null as BudgetAlternativeRow[] | null, error }
+
+  const seen = new Set<string>()
+  const deduped: BudgetAlternativeRow[] = []
+  for (const row of data) {
+    if (seen.has(row.original_id) || seen.has(row.dupe_id)) continue
+    seen.add(row.original_id)
+    seen.add(row.dupe_id)
+    deduped.push(row)
+    if (deduped.length >= limit) break
+  }
+
+  return { data: deduped, error: null }
 }
 
 export async function getPopularFragrances(limit = 12) {

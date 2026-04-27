@@ -8,8 +8,8 @@ import type { FragranceDetail, FragrancePriceListing } from '@/types/fragrance-d
 import { FragCol } from './components/frag-col'
 import { CenterDivider } from './components/center-divider'
 import { SummaryTable } from './components/summary-table'
-import { VoteWidget } from './components/vote-widget'
-import { SearchPicker } from './components/search-picker'
+import { VoteWidget } from '@/components/features/vote-widget'
+import { SlotBPicker } from './components/slot-b-picker'
 import { NoteHoverProvider } from './components/hover-context'
 
 type PerfumerRow = {
@@ -60,6 +60,7 @@ export default async function ComparePage({
     seasonsRes,
     occasionsRes,
     dupePairRes,
+    algoScoreRes,
   ] = await Promise.all([
     supabase.from('v_fragrance_full').select('*').eq('id', a).single<FragranceDetail>(),
     b
@@ -91,6 +92,14 @@ export default async function ComparePage({
           )
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    // Always compute the live family-aware score regardless of whether a dupe pair exists.
+    // compute_algo_score is directional (a→b), so take the max of both directions.
+    b
+      ? Promise.all([
+          supabase.rpc('compute_algo_score', { p_original_id: a, p_dupe_id: b }),
+          supabase.rpc('compute_algo_score', { p_original_id: b, p_dupe_id: a }),
+        ])
+      : Promise.resolve(null),
   ])
 
   if (fragARes.error || !fragARes.data) notFound()
@@ -146,8 +155,26 @@ export default async function ComparePage({
     vote_count: number | null
   }
 
+  const { data: { user } } = await supabase.auth.getUser()
+  const isAuthenticated = user !== null
+
+  let currentUserVote: { accuracy: number; comment: string | null } | null = null
+  if (user && dupePair?.id) {
+    const { data: voteRow } = await supabase
+      .from('dupe_votes')
+      .select('accuracy, comment')
+      .eq('user_id', user.id)
+      .eq('dupe_pair_id', dupePair.id)
+      .maybeSingle()
+    if (voteRow) {
+      currentUserVote = { accuracy: voteRow.accuracy, comment: voteRow.comment }
+    }
+  }
+
   // Intersection math
-  const aNoteKeys = new Set(fragA.notes.map((n) => n.name.toLowerCase()))
+  // Use canonical_name for note matching — catches synonym variants (e.g. "Vanilla" ↔ "Vanilla Bean")
+  // that share a canonical root even when the display name differs.
+  const aNoteKeys = new Set(fragA.notes.map((n) => n.canonical_name.toLowerCase()))
   const aAccordKeys = new Set(fragA.accords.map((x) => x.name.toLowerCase()))
   const aSeasonKeys = new Set(seasonsA.map((s) => s.name.toLowerCase()))
   const aOccasionKeys = new Set(occasionsA.map((o) => o.name.toLowerCase()))
@@ -159,13 +186,25 @@ export default async function ComparePage({
   let similarity: number | null = null
 
   if (fragB) {
+    // Collect the display names of notes whose canonical_name matches A's canonical set
     sharedNoteNamesArr = Array.from(
       new Set(
         fragB.notes
+          .filter((n) => aNoteKeys.has(n.canonical_name.toLowerCase()))
           .map((n) => n.name.toLowerCase())
-          .filter((key) => aNoteKeys.has(key))
       )
     )
+    // Also include A's display names so both sides highlight correctly
+    const aSharedDisplayNames = new Set(
+      fragA.notes
+        .filter((n) => {
+          const bCanonKeys = new Set(fragB.notes.map((bn) => bn.canonical_name.toLowerCase()))
+          return bCanonKeys.has(n.canonical_name.toLowerCase())
+        })
+        .map((n) => n.name.toLowerCase())
+    )
+    sharedNoteNamesArr = Array.from(new Set([...sharedNoteNamesArr, ...aSharedDisplayNames]))
+
     sharedAccordNamesArr = Array.from(
       new Set(
         fragB.accords
@@ -187,18 +226,31 @@ export default async function ComparePage({
           .filter((key) => aOccasionKeys.has(key))
       )
     )
-    const totalA = fragA.notes.length
-    const totalB = fragB.notes.length
-    const computed =
-      totalA + totalB > 0
-        ? Math.round((sharedNoteNamesArr.length * 2 * 100) / (totalA + totalB))
-        : 0
-    similarity =
+
+    // Priority order for similarity score:
+    // 1. Stored algo_score from dupe_pairs (already family-aware, approved pair)
+    // 2. Live compute_algo_score RPC — max of both directions (always runs, family-aware)
+    // 3. Client-side canonical_name recall — last resort if RPC fails
+    const liveScores = algoScoreRes as [{ data: number | null }, { data: number | null }] | null
+    const liveScore =
+      liveScores
+        ? Math.max(liveScores[0].data ?? 0, liveScores[1].data ?? 0)
+        : null
+
+    const smallerTotal = Math.min(fragA.notes.length, fragB.notes.length)
+    const sharedCount = new Set(
+      fragB.notes
+        .filter((n) => aNoteKeys.has(n.canonical_name.toLowerCase()))
+        .map((n) => n.canonical_name.toLowerCase())
+    ).size
+    const clientFallback = smallerTotal > 0 ? Math.round((sharedCount / smallerTotal) * 100) : 0
+
+    const rawScore =
       dupePair?.algo_score != null
-        ? Math.round(
-            dupePair.algo_score * (dupePair.algo_score > 1 ? 1 : 100)
-          )
-        : computed
+        ? dupePair.algo_score
+        : liveScore ?? clientFallback
+
+    similarity = Math.round(rawScore * (rawScore > 1 ? 1 : 100))
   }
 
   // Savings pill
@@ -274,7 +326,7 @@ export default async function ComparePage({
               sharedOccasionNames={sharedOccasionNamesArr}
             />
           ) : (
-            <SearchPicker excludeId={a} />
+            <SlotBPicker currentA={a} />
           )}
         </div>
       </NoteHoverProvider>
@@ -290,11 +342,13 @@ export default async function ComparePage({
           />
           <div className="mt-10">
             <VoteWidget
-              pairId={dupePair?.id ?? null}
-              fragAId={fragA.id}
-              fragBId={fragB.id}
-              initialScore={dupePair?.community_score ?? null}
-              voteCount={dupePair?.vote_count ?? 0}
+              variant="card"
+              dupePairId={dupePair?.id ?? null}
+              fragranceId={a}
+              currentUserVote={currentUserVote}
+              currentCommunityScore={dupePair?.community_score ?? null}
+              currentVoteCount={dupePair?.vote_count ?? 0}
+              isAuthenticated={isAuthenticated}
             />
           </div>
         </>

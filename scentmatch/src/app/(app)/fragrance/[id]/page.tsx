@@ -36,6 +36,9 @@ export default async function FragrancePage({
   const { id } = await params
   const supabase = await createClient()
 
+  const { data: { user } } = await supabase.auth.getUser()
+  const isAuthenticated = user !== null
+
   const [
     fragranceResult,
     pricesResult,
@@ -129,6 +132,56 @@ export default async function FragrancePage({
     })
     .filter((d) => d.match.id !== '')
 
+  // Fetch this user's existing votes for the approved pairs
+  const pairIds = communityDupes.map((d) => d.id)
+  const { data: voteRows } = user && pairIds.length
+    ? await supabase
+        .from('dupe_votes')
+        .select('dupe_pair_id, accuracy, comment')
+        .eq('user_id', user.id)
+        .in('dupe_pair_id', pairIds)
+    : { data: [] }
+  const userVotes = new Map(
+    ((voteRows ?? []) as { dupe_pair_id: string; accuracy: number; comment: string | null }[])
+      .map((v) => [v.dupe_pair_id, { accuracy: v.accuracy, comment: v.comment }])
+  )
+
+  // Pending pairs the current user submitted for this fragrance — only they see these
+  let myPendingDupes: CommunityDupe[] = []
+  if (user) {
+    const { data: pendingRaw } = await supabase
+      .from('dupe_pairs')
+      .select(
+        `
+        id,
+        community_score,
+        vote_count,
+        algo_score,
+        dupe:fragrances!dupe_pairs_dupe_id_fkey(id, name),
+        original:fragrances!dupe_pairs_original_id_fkey(id, name)
+      `,
+      )
+      .or(`original_id.eq.${id},dupe_id.eq.${id}`)
+      .eq('status', 'pending')
+      .eq('submitted_by', user.id)
+
+    myPendingDupes = ((pendingRaw ?? []) as CommunityRaw[])
+      .map((row) => {
+        const original = pickOne(row.original)
+        const dupe = pickOne(row.dupe)
+        const match = original?.id === id ? dupe : original
+        return {
+          id: row.id,
+          community_score: row.community_score,
+          vote_count: row.vote_count,
+          algo_score: row.algo_score,
+          match: { id: match?.id ?? '', name: match?.name ?? '' },
+          pending: true as const,
+        }
+      })
+      .filter((d) => d.match.id !== '')
+  }
+
   const rawDupes = (dupesResult.data ?? []) as AlgoDupeRaw[]
   const algoDupes: AlgoDupe[] = rawDupes
     .filter((r) => r != null && r.frag_id != null)
@@ -142,7 +195,7 @@ export default async function FragrancePage({
         typeof r.note_sim === 'string' ? parseFloat(r.note_sim) : r.note_sim,
       accord_sim:
         typeof r.accord_sim === 'string' ? parseFloat(r.accord_sim) : r.accord_sim,
-      shared_note_names: null,
+      shared_notes: typeof r.shared_notes === 'number' ? r.shared_notes : null,
     }))
 
   return (
@@ -176,7 +229,15 @@ export default async function FragrancePage({
           />
         </section>
         <section aria-label="Community dupes" className="mt-12 md:mt-20">
-          <CommunityDupesSection communityDupes={communityDupes} fragranceId={id} />
+          <CommunityDupesSection
+            communityDupes={communityDupes}
+            pendingDupes={myPendingDupes}
+            fragranceId={id}
+            fragranceName={fragrance.name}
+            brandName={fragrance.brand.name}
+            isAuthenticated={isAuthenticated}
+            userVotes={userVotes}
+          />
         </section>
       </main>
       <Footer />

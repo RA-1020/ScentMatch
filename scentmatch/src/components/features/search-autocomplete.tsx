@@ -8,22 +8,7 @@ import { Search, Loader2 } from 'lucide-react'
 import { Command, CommandEmpty, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 import { formatDisplayName } from '@/lib/utils'
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-type AutocompleteRow = {
-  id: string
-  name: string
-  brand: { name: string } | { name: string }[] | null
-}
-
-// Supabase embedded selects can return an object or a single-element array.
-function pickOne<T>(v: T | T[] | null | undefined): T | null {
-  if (v == null) return null
-  return Array.isArray(v) ? (v[0] ?? null) : v
-}
+import type { FragranceSearchResult } from '@/lib/api/schemas'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -34,6 +19,11 @@ export interface SearchAutocompleteProps {
   className?: string
   autoFocus?: boolean
   variant?: 'default' | 'hero'
+  excludeId?: string
+  // When provided, called instead of navigating to /fragrance/[id].
+  onSelect?: (result: FragranceSearchResult) => void
+  // Show "Search all for …" CTA row. Defaults to true when onSelect is absent.
+  showSearchAll?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -45,27 +35,28 @@ export function SearchAutocomplete({
   className,
   autoFocus = false,
   variant = 'default',
+  excludeId,
+  onSelect,
+  showSearchAll,
 }: SearchAutocompleteProps) {
   const router = useRouter()
 
-  // --- State ---
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [results, setResults] = useState<AutocompleteRow[]>([])
+  const [results, setResults] = useState<FragranceSearchResult[]>([])
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
 
-  // --- Refs ---
   const containerRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  const showCTA = showSearchAll ?? (onSelect == null)
 
   // ---------------------------------------------------------------------------
   // Debounce: 250 ms
   // ---------------------------------------------------------------------------
   useEffect(() => {
-    const id = setTimeout(() => {
-      setDebouncedQuery(query)
-    }, 250)
+    const id = setTimeout(() => setDebouncedQuery(query), 250)
     return () => clearTimeout(id)
   }, [query])
 
@@ -82,7 +73,6 @@ export function SearchAutocomplete({
       return
     }
 
-    // Abort any in-flight request
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
@@ -90,11 +80,13 @@ export function SearchAutocomplete({
     setLoading(true)
     setOpen(true)
 
-    fetch(`/api/search/autocomplete?q=${encodeURIComponent(q)}`, {
-      signal: controller.signal,
-    })
+    const url = new URL('/api/search/autocomplete', window.location.origin)
+    url.searchParams.set('q', q)
+    if (excludeId) url.searchParams.set('exclude', excludeId)
+
+    fetch(url.toString(), { signal: controller.signal })
       .then((res) => res.json())
-      .then((json: { data: AutocompleteRow[] }) => {
+      .then((json: { data: FragranceSearchResult[] }) => {
         setResults(json.data ?? [])
         setLoading(false)
       })
@@ -103,7 +95,7 @@ export function SearchAutocomplete({
         console.error('SearchAutocomplete fetch error:', err)
         setLoading(false)
       })
-  }, [debouncedQuery])
+  }, [debouncedQuery, excludeId])
 
   // ---------------------------------------------------------------------------
   // Helpers
@@ -113,8 +105,12 @@ export function SearchAutocomplete({
     setOpen(false)
   }
 
-  function selectResult(id: string) {
-    router.push(`/fragrance/${id}`)
+  function selectResult(result: FragranceSearchResult) {
+    if (onSelect) {
+      onSelect(result)
+    } else {
+      router.push(`/fragrance/${result.id}`)
+    }
     close()
   }
 
@@ -127,7 +123,7 @@ export function SearchAutocomplete({
   }
 
   // ---------------------------------------------------------------------------
-  // Keyboard handlers on the raw input
+  // Keyboard handlers
   // ---------------------------------------------------------------------------
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Escape') {
@@ -136,15 +132,9 @@ export function SearchAutocomplete({
       ;(e.currentTarget as HTMLInputElement).blur()
       return
     }
-
-    // Only intercept Enter if there are no results explicitly.
-    // If there ARE results, the 'Search all...' CommandItem at the top
-    // will be automatically highlighted by cmdk.
-    if (e.key === 'Enter') {
-      if (results.length === 0) {
-        e.preventDefault()
-        submitQuery()
-      }
+    if (e.key === 'Enter' && results.length === 0) {
+      e.preventDefault()
+      submitQuery()
     }
   }
 
@@ -170,20 +160,18 @@ export function SearchAutocomplete({
     >
       <Command shouldFilter={false} className="bg-transparent p-0 shadow-none">
         {/* ── Input ── */}
-        <div 
+        <div
           className={cn(
-            "relative flex items-center transition-colors duration-200",
-            variant === 'hero' 
-              ? "overflow-hidden rounded-full border border-plum-400/50 bg-plum-900/80 backdrop-blur-md focus-within:border-gold-400 focus-within:ring-2 focus-within:ring-gold-400/30"
-              : ""
+            'relative flex items-center transition-colors duration-200',
+            variant === 'hero'
+              ? 'overflow-hidden rounded-full border border-plum-400/50 bg-plum-900/80 backdrop-blur-md focus-within:border-gold-400 focus-within:ring-2 focus-within:ring-gold-400/30'
+              : ''
           )}
         >
-          {/* Search icon (only default variant) */}
           {variant === 'default' && (
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-plum-400" />
           )}
 
-          {/* CommandPrimitive.Input for cmdk keyboard integration */}
           <CommandPrimitive.Input
             value={query}
             onValueChange={(val) => {
@@ -199,23 +187,24 @@ export function SearchAutocomplete({
             className={cn(
               'w-full font-sans outline-none placeholder:text-plum-400',
               variant === 'hero'
-                ? 'relative z-10 bg-transparent px-6 py-4 pr-28 text-base text-plum-50 placeholder:text-plum-400/70'
+                ? cn(
+                    'relative z-10 bg-transparent px-6 py-4 text-base text-plum-50 placeholder:text-plum-400/70',
+                    onSelect ? 'pr-12' : 'pr-28'
+                  )
                 : 'h-11 rounded-lg border border-plum-700/50 bg-plum-800 pl-10 pr-10 text-sm text-plum-50 focus:border-gold-400/40 transition-colors'
             )}
           />
 
-          {/* Loading spinner */}
           {loading && (
-            <Loader2 
+            <Loader2
               className={cn(
-                "pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-plum-400 z-20",
-                variant === 'hero' ? "right-[110px]" : "right-3"
-              )} 
+                'pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-plum-400 z-20',
+                variant === 'hero' ? (onSelect ? 'right-4' : 'right-[110px]') : 'right-3'
+              )}
             />
           )}
 
-          {/* Search Button (only hero variant) */}
-          {variant === 'hero' && (
+          {variant === 'hero' && !onSelect && (
             <button
               type="button"
               onClick={submitQuery}
@@ -229,17 +218,25 @@ export function SearchAutocomplete({
 
         {/* ── Dropdown ── */}
         {showDropdown && (
-          <div className="absolute left-0 right-0 top-full z-50 mt-2 rounded-lg border border-plum-700/50 bg-plum-900 shadow-xl overflow-hidden">
+          <div className="absolute left-0 right-0 top-full z-50 mt-2 rounded-lg border border-plum-700/50 bg-plum-900 shadow-xl overflow-hidden text-left">
             <CommandList className="max-h-80 overflow-y-auto p-1">
+              {/* Skeleton rows while loading */}
+              {loading && Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="px-3 py-2 animate-pulse">
+                  <div className="h-4 w-3/4 rounded bg-plum-800/40 mb-1.5" />
+                  <div className="h-3 w-1/3 rounded bg-plum-800/40" />
+                </div>
+              ))}
+
               {/* Empty state */}
               {!loading && debouncedQuery.trim() && results.length === 0 && (
                 <CommandEmpty className="px-3 py-4 text-sm text-plum-400 font-sans">
-                  No matches. Press Enter to search all fragrances.
+                  No fragrances found.
                 </CommandEmpty>
               )}
 
-              {/* The "Search All" Fallback Item - acts as default focus */}
-              {!loading && debouncedQuery.trim() && results.length > 0 && (
+              {/* "Search all" CTA — shown only for hero/non-picker use */}
+              {!loading && showCTA && debouncedQuery.trim() && results.length > 0 && (
                 <CommandItem
                   value={`search-all-${debouncedQuery.toLowerCase()}`}
                   onSelect={submitQuery}
@@ -254,28 +251,32 @@ export function SearchAutocomplete({
                 </CommandItem>
               )}
 
-              {/* Fragrance Results */}
-              {results.map((row) => {
-                const brand = pickOne(row.brand)
-                return (
-                  <CommandItem
-                    key={row.id}
-                    value={row.id}
-                    onSelect={() => selectResult(row.id)}
-                    className={cn(
-                      'flex cursor-pointer flex-col items-start gap-0.5 rounded-md px-3 py-2',
-                      'data-[selected=true]:bg-gold-400/10 data-[selected=true]:text-plum-50',
-                    )}
-                  >
-                    <span className="text-sm font-sans text-plum-50 leading-snug">
+              {/* Fragrance results */}
+              {!loading && results.map((row) => (
+                <CommandItem
+                  key={row.id}
+                  value={row.id}
+                  onSelect={() => selectResult(row)}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-3 rounded-md px-3 py-2',
+                    'data-[selected=true]:bg-gold-400/10 data-[selected=true]:text-plum-50',
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="text-sm font-sans text-plum-50 leading-snug truncate">
                       {formatDisplayName(row.name)}
                     </span>
-                    <span className="text-xs font-sans text-plum-400 leading-snug">
-                      {brand?.name ?? '—'}
+                    <span className="text-xs font-sans text-plum-400 leading-snug truncate">
+                      {row.brand_name}
                     </span>
-                  </CommandItem>
-                )
-              })}
+                  </div>
+                  {row.concentration && (
+                    <span className="shrink-0 rounded border border-plum-700/60 bg-plum-800 px-1.5 py-0.5 font-sans text-[10px] text-plum-400">
+                      {row.concentration}
+                    </span>
+                  )}
+                </CommandItem>
+              ))}
             </CommandList>
           </div>
         )}

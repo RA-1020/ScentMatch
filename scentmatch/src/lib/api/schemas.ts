@@ -11,8 +11,20 @@ export const FragranceListSchema = z.object({
 })
 
 export const AutocompleteSchema = z.object({
-  q: z.string().min(1).max(200),
+  q:       z.string().min(1).max(200),
+  exclude: z.string().uuid().optional(),
+  limit:   z.coerce.number().int().min(1).max(50).optional(),
 })
+
+export type FragranceSearchResult = {
+  id:               string
+  name:             string
+  brand_name:       string
+  image_url:        string | null
+  concentration:    string | null
+  gender:           string | null
+  similarity_score: number
+}
 
 export const CompareSchema = z.object({
   a: z.string().uuid(),

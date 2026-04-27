@@ -13,9 +13,15 @@ function LoginForm() {
   const [state, formAction] = useActionState(login, {})
   const searchParams = useSearchParams()
   const urlError = searchParams.get('error')
+  const rawNext = searchParams.get('next')
+  const next = rawNext && rawNext.startsWith('/') ? rawNext : null
+
+  const registerHref = next ? `/register?next=${encodeURIComponent(next)}` : '/register'
 
   return (
+    <>
     <form action={formAction} className="space-y-4">
+      {next && <input type="hidden" name="next" value={next} />}
       <div className="space-y-2">
         <Label htmlFor="email">Email</Label>
         <Input
@@ -43,6 +49,14 @@ function LoginForm() {
 
       <SubmitButton label="Sign in" pendingLabel="Signing in..." />
     </form>
+
+    <p className="mt-4 text-center text-sm text-muted-foreground">
+      Don&apos;t have an account?{' '}
+      <Link href={registerHref} className="underline underline-offset-4">
+        Sign up
+      </Link>
+    </p>
+    </>
   )
 }
 
@@ -56,13 +70,6 @@ export default function LoginPage() {
         <Suspense fallback={null}>
           <LoginForm />
         </Suspense>
-
-        <p className="mt-4 text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{' '}
-          <Link href="/register" className="underline underline-offset-4">
-            Sign up
-          </Link>
-        </p>
       </CardContent>
     </Card>
   )

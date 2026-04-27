@@ -49,8 +49,6 @@ interface AlgoDupeCardProps {
 
 function AlgoDupeCard({ dupe }: AlgoDupeCardProps) {
   const router = useRouter()
-  const shared = dupe.shared_note_names ?? []
-  const extra = shared.length - 3
 
   return (
     <motion.div
@@ -74,22 +72,10 @@ function AlgoDupeCard({ dupe }: AlgoDupeCardProps) {
         <SimilarityBar percentage={Math.round(dupe.final_score)} />
       </div>
 
-      {shared.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {shared.slice(0, 3).map((name) => (
-            <span
-              key={name}
-              className="rounded-full bg-plum-800 px-2 py-0.5 font-sans text-[11px] text-plum-300"
-            >
-              {name}
-            </span>
-          ))}
-          {extra > 0 && (
-            <span className="font-sans text-[11px] text-plum-500">
-              +{extra} more
-            </span>
-          )}
-        </div>
+      {dupe.shared_notes != null && dupe.shared_notes > 0 && (
+        <p className="mt-2 font-sans text-[11px] text-plum-500">
+          {dupe.shared_notes} shared note{dupe.shared_notes !== 1 ? 's' : ''}
+        </p>
       )}
     </motion.div>
   )

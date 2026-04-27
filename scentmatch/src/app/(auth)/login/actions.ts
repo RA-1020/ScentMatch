@@ -24,8 +24,12 @@ export async function login(_prevState: ActionState, formData: FormData): Promis
     return { error: error.message }
   }
 
+  const next = formData.get('next')
+  const destination =
+    typeof next === 'string' && next.startsWith('/') ? next : '/'
+
   revalidatePath('/', 'layout')
-  redirect('/discover')
+  redirect(destination)
 }
 
 export async function signup(_prevState: ActionState, formData: FormData): Promise<ActionState> {
@@ -53,6 +57,10 @@ export async function signup(_prevState: ActionState, formData: FormData): Promi
     return { error: error.message }
   }
 
+  const next = formData.get('next')
+  const destination =
+    typeof next === 'string' && next.startsWith('/') ? next : '/'
+
   revalidatePath('/', 'layout')
-  redirect('/discover')
+  redirect(destination)
 }

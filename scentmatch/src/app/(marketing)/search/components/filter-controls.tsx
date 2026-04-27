@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Check, ChevronsUpDown, Search as SearchIcon, X } from 'lucide-react'
 
@@ -76,21 +76,28 @@ export function FilterControls({ initial, accords, brands, perfumers, notes }: F
   const { patch, isPending } = useFilterNav()
   const [params, setParams] = useState(initial)
   const [qDraft, setQDraft] = useState(initial.q ?? '')
+  // Track the last value we submitted to the URL so we can distinguish
+  // round-trip echoes (don't overwrite the input) from external URL changes
+  // like "Clear all" (do overwrite).
+  const lastSubmittedRef = useRef<string>(initial.q ?? '')
 
-  // Keep draft and optimistic params in sync with URL changes.
   useEffect(() => {
     setParams(initial)
-    setQDraft(initial.q ?? '')
+    const incoming = initial.q ?? ''
+    if (incoming !== lastSubmittedRef.current) {
+      setQDraft(incoming)
+      lastSubmittedRef.current = incoming
+    }
   }, [initial])
 
   // Debounce text input → URL
   useEffect(() => {
     const trimmed = qDraft.trim()
-    if (trimmed === (initial.q ?? '')) return
+    if (trimmed === lastSubmittedRef.current) return
     const id = setTimeout(() => {
-      const qsPatch = { q: trimmed || null }
+      lastSubmittedRef.current = trimmed
       setParams(prev => ({ ...prev, q: trimmed || undefined }))
-      patch(qsPatch)
+      patch({ q: trimmed || null })
     }, 400)
     return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
